@@ -1,0 +1,421 @@
+# =============================================================================
+# Arch Linux setup definition
+# Consumed by ./setup.sh (a gum-based TUI installer).
+#
+# Schema
+# ------
+# managers:                 # package managers the installer knows about
+#   <mgr>:
+#     name: "Display name"
+#     cmd:  "install command (package names are appended)"
+#
+# steps:                    # ordered list; the user picks which to run
+#   - id:          unique-id
+#     name:        "Human readable name shown in the menu"
+#     description: "Longer description (optional)"
+#     # A step is EITHER a command step or a package step:
+#     run:                  # command step: list of shell snippets (run in order)
+#       - "shell command"
+#       - |                 # multi-line snippets are supported
+#         echo "hello"
+#     install: <mgr>        # package step: launches the package picker for <mgr>
+#
+# packages:
+#   <mgr>:
+#     <group>:
+#       description: "What this group is for"     # optional
+#       condition:   "bash expr; group hidden unless it exits 0"  # optional
+#       requires:    ["<mgr>-<group>", ...]       # optional; auto-selected
+#       post:        ["cmd", ...]                 # optional; run after the group installs
+#       packages:
+#         - name: pkgname
+#           desc: "Package description"            # optional
+#           post: ["cmd", ...]                     # optional; run after this pkg installs
+# =============================================================================
+
+managers:
+  repo:
+    name: "Official Repositories"
+    cmd: "sudo pacman -S --needed --noconfirm"
+  aur:
+    name: "AUR (yay)"
+    cmd: "yay -S --needed --noconfirm"
+
+steps:
+  - id: fix-multiboot-time
+    name: "Fix multiboot time sync"
+    description: "Set the RTC to local time so Windows/Linux dual-boot clocks agree"
+    run:
+      - "sudo timedatectl set-local-rtc 1 --adjust-system-clock"
+
+  - id: modify-pacman-conf
+    name: "Tune pacman.conf"
+    description: "Enable colour, ILoveCandy, parallel downloads and the multilib repo"
+    run:
+      - |
+        sudo sed -i 's/^#\?Color/Color\nILoveCandy/' /etc/pacman.conf
+        sudo sed -i -E 's/^#?ParallelDownloads = [0-9]+/ParallelDownloads = 10/' /etc/pacman.conf
+        sudo sed -i '/^\[multilib\]/,/^Include/ s/^#//' /etc/pacman.conf
+        sudo pacman -Sy
+
+  - id: enable-bluetooth
+    name: "Enable Bluetooth"
+    description: "Install the BlueZ stack and start the bluetooth service"
+    run:
+      - "sudo pacman -S --needed --noconfirm bluez bluez-utils"
+      - "sudo systemctl enable --now bluetooth.service"
+
+  - id: install-printer-support
+    name: "Install printer support"
+    description: "Install CUPS plus common drivers and start the printing service"
+    run:
+      - "sudo pacman -S --needed --noconfirm cups cups-pdf system-config-printer ghostscript gsfonts"
+      - "sudo systemctl enable --now cups.service"
+
+  - id: install-repo-packages
+    name: "Install official repo packages"
+    description: "Pick groups and packages to install from the official repositories"
+    install: repo
+
+  - id: install-yay
+    name: "Install yay (AUR helper)"
+    description: "Bootstrap the yay AUR helper from source"
+    run:
+      - |
+        if command -v yay >/dev/null 2>&1; then
+          echo "yay is already installed."
+        else
+          sudo pacman -S --needed --noconfirm git base-devel
+          tmpdir="$(mktemp -d)"
+          git clone https://aur.archlinux.org/yay.git "$tmpdir/yay"
+          ( cd "$tmpdir/yay" && makepkg -si --noconfirm )
+          rm -rf "$tmpdir"
+        fi
+
+  - id: install-aur-packages
+    name: "Install AUR packages"
+    description: "Pick groups and packages to install from the AUR (requires yay)"
+    install: aur
+
+  - id: configure-omp
+    name: "Configure Oh-My-Posh"
+    description: "Download the prompt theme and wire it into your shell rc file"
+    run:
+      - |
+        mkdir -p ~/.config
+        curl -fsSL https://raw.githubusercontent.com/skint007/arch-configs/refs/heads/main/omp.json \
+          -o ~/.config/ohmyposh.omp.json
+        shell="$(gum choose --header 'Which shell do you use?' zsh bash)"
+        case "$shell" in
+          zsh)  echo 'eval "$(oh-my-posh init zsh  --config ~/.config/ohmyposh.omp.json)"' >> ~/.zshrc ;;
+          bash) echo 'eval "$(oh-my-posh init bash --config ~/.config/ohmyposh.omp.json)"' >> ~/.bashrc ;;
+          *)    echo "Skipping: unsupported or no shell selected." ;;
+        esac
+
+packages:
+  repo:
+    default:
+      description: "Essential packages from official repositories"
+      packages:
+        - name: flatpak
+          desc: "Universal application deployment framework"
+        - name: git
+          desc: "Version control system"
+        - name: gwenview
+          desc: "KDE image viewer"
+        - name: hq
+          desc: "HTML processor"
+        - name: jq
+          desc: "JSON processor"
+        - name: go-yq
+          desc: "YAML processor (mikefarah yq; used by this installer)"
+        - name: kitty
+          desc: "GPU-based terminal emulator"
+        - name: krita
+          desc: "Digital painting program"
+        - name: less
+          desc: "Terminal pager"
+        - name: mpv
+          desc: "Video player"
+        - name: neofetch
+          desc: "System information tool"
+        - name: nfs-utils
+          desc: "Network file sharing utility"
+        - name: openssh
+          desc: "SSH server/client"
+        - name: python-pip
+          desc: "Python package manager"
+        - name: sbctl
+          desc: "Secure Boot key manager"
+        - name: spectacle
+          desc: "Screenshot tool"
+        - name: sshfs
+          desc: "Filesystem client for SSH"
+        - name: stow
+          desc: "Symlink manager for dotfiles"
+        - name: vivaldi
+          desc: "Web browser"
+        - name: wireshark-qt
+          desc: "Packet analyzer"
+        - name: zsh
+          desc: "Shell"
+        - name: zoxide
+          desc: "Smarter cd (z command), used by .zshrc"
+        - name: eza
+          desc: "Modern ls replacement, used by .zshrc aliases"
+        - name: fzf
+          desc: "Fuzzy finder, powers fzf-tab + Ctrl-R in .zshrc"
+        - name: scrcpy
+          desc: "Android screen mirroring tool"
+        - name: bashtop
+          desc: "System monitoring tool"
+        - name: inxi
+          desc: "System information tool"
+        - name: sdl2
+          desc: "Low-level access to video framebuffer, audio, mouse, keyboard"
+        - name: sdl2_gfx
+          desc: "Graphics primitives for SDL2"
+        - name: sdl2_net
+          desc: "Network support for SDL2"
+        - name: sdl2_mixer
+          desc: "Audio support for SDL2"
+        - name: sdl2_image
+          desc: "Image loading support for SDL2"
+        - name: sdl2_ttf
+          desc: "TTF font loading for SDL2"
+        - name: qjournalctl
+          desc: "GUI systemd journal viewer"
+        - name: power-profiles-daemon
+          desc: "Power management daemon"
+        - name: gum
+          desc: "Glamorous shell scripts (used by this installer)"
+        - name: signal-desktop
+          desc: "Signal messaging app"
+
+    kde:
+      description: "Additional KDE applications"
+      packages:
+        - name: kcalc
+          desc: "Scientific calculator"
+        - name: kdiskmark
+          desc: "Disk benchmark utility"
+        - name: kio-admin
+          desc: "Admin actions in file dialogs"
+        - name: partitionmanager
+          desc: "KDE partition manager"
+
+    dolphin:
+      description: "KDE file manager and plugins"
+      requires:
+        - repo-kde
+      packages:
+        - name: dolphin-plugins
+          desc: "Additional functionality for Dolphin"
+        - name: ffmpegthumbs
+          desc: "Video thumbnail support"
+        - name: kdegraphics-thumbnailers
+          desc: "Additional image format thumbnails"
+
+    docker:
+      description: "Docker and compose"
+      packages:
+        - name: docker
+          desc: "Container runtime"
+        - name: docker-compose
+          desc: "Multi-container orchestration"
+
+    obs:
+      description: "Streaming and recording software"
+      packages:
+        - name: obs-studio
+          desc: "Broadcasting software"
+        - name: libcamera
+          desc: "Camera support library"
+        - name: libcamera-ipa
+          desc: "Image Processing Algorithms"
+        - name: libcamera-tools
+          desc: "Camera utilities"
+        - name: pipewire-libcamera
+          desc: "PipeWire camera integration"
+        - name: v4l2loopback-dkms
+          desc: "Virtual video device support"
+
+    virtualbox:
+      description: "Virtualization platform"
+      post:
+        - "sudo usermod -aG vboxusers $USER"
+      packages:
+        - name: virtualbox
+          desc: "Virtualization software"
+        - name: virtualbox-guest-iso
+          desc: "Guest additions ISO"
+        - name: virtualbox-host-modules-arch
+          desc: "Kernel modules"
+
+    fonts:
+      description: "Comprehensive font collection"
+      packages:
+        - name: xorg-fonts-alias-cyrillic
+          desc: "Cyrillic font aliases"
+        - name: xorg-fonts-alias-100dpi
+          desc: "100dpi font aliases"
+        - name: xorg-fonts-alias-75dpi
+          desc: "75dpi font aliases"
+        - name: xorg-fonts-alias-misc
+          desc: "Misc font aliases"
+        - name: xorg-fonts-encodings
+          desc: "Font encodings"
+        - name: xorg-fonts-cyrillic
+          desc: "Cyrillic fonts"
+        - name: xorg-fonts-100dpi
+          desc: "100dpi fonts"
+        - name: xorg-fonts-type1
+          desc: "Type1 fonts"
+        - name: xorg-fonts-75dpi
+          desc: "75dpi fonts"
+        - name: xorg-font-util
+          desc: "Font utilities"
+        - name: xorg-fonts-misc
+          desc: "Misc fonts"
+        - name: adobe-source-han-serif-hk-fonts
+          desc: "Source Han Serif HK fonts"
+        - name: adobe-source-han-serif-tw-fonts
+          desc: "Source Han Serif TW fonts"
+        - name: adobe-source-han-serif-otc-fonts
+          desc: "Source Han Serif OTC fonts"
+        - name: adobe-source-han-serif-cn-fonts
+          desc: "Source Han Serif CN fonts"
+        - name: adobe-source-han-sans-hk-fonts
+          desc: "Source Han Sans HK fonts"
+        - name: adobe-source-han-sans-tw-fonts
+          desc: "Source Han Sans TW fonts"
+        - name: adobe-source-han-serif-jp-fonts
+          desc: "Source Han Serif JP fonts"
+        - name: adobe-source-han-serif-kr-fonts
+          desc: "Source Han Serif KR fonts"
+        - name: adobe-source-han-sans-otc-fonts
+          desc: "Source Han Sans OTC fonts"
+        - name: adobe-source-han-sans-cn-fonts
+          desc: "Source Han Sans CN fonts"
+        - name: adobe-source-han-sans-jp-fonts
+          desc: "Source Han Sans JP fonts"
+        - name: adobe-source-han-sans-kr-fonts
+          desc: "Source Han Sans KR fonts"
+        - name: noto-fonts
+          desc: "Noto fonts"
+        - name: noto-fonts-cjk
+          desc: "Noto CJK fonts"
+        - name: noto-fonts-emoji
+          desc: "Noto emoji fonts"
+        - name: noto-fonts-extra
+          desc: "Noto extra fonts"
+        - name: ttf-dejavu
+          desc: "DejaVu fonts"
+        - name: ttf-liberation
+          desc: "Liberation fonts"
+        - name: ttf-droid
+          desc: "Droid fonts"
+        - name: ttf-ubuntu-font-family
+          desc: "Ubuntu font family"
+        - name: ttf-font-awesome
+          desc: "Font Awesome icons"
+        - name: otf-monaspace
+          desc: "Monaspace fonts"
+        - name: ttf-monaspace-variable
+          desc: "Monaspace variable fonts"
+        - name: otf-monaspace-nerd
+          desc: "Monaspace nerd fonts"
+
+  aur:
+    default:
+      description: "Essential AUR packages for daily use and system functionality"
+      packages:
+        - name: dropbox
+          desc: "Cloud storage and file synchronization"
+        - name: joplin-appimage
+          desc: "Note-taking and to-do application"
+        - name: localsend-bin
+          desc: "Local network file sharing utility"
+        - name: mkinitcpio-firmware
+          desc: "Additional firmware for initramfs"
+        - name: networkmanager-iwd
+          desc: "Modern wireless daemon for NetworkManager"
+          post:
+            - "sudo systemctl enable --now NetworkManager"
+        - name: noisetorch-bin
+          desc: "Real-time microphone noise suppression"
+        - name: oh-my-posh-bin
+          desc: "Prompt theme engine"
+        - name: paccache-hook
+          desc: "Pacman hook for cache cleanup"
+        - name: powershell-bin
+          desc: "PowerShell for Linux"
+        - name: proton-mail
+          desc: "Secure email client"
+        - name: proton-pass
+          desc: "Password manager"
+        - name: rustdesk-bin
+          desc: "Remote desktop software"
+        - name: spotify
+          desc: "Music streaming client"
+        - name: systemd-boot-pacman-hook
+          desc: "Automatic systemd-boot updates"
+        - name: uxplay
+          desc: "AirPlay mirror server"
+        - name: wireguird
+          desc: "WireGuard VPN GUI"
+        - name: zoom
+          desc: "Video conferencing software"
+        - name: zsa-keymapp-bin
+          desc: "ZSA keyboard configuration tool"
+
+    dev:
+      description: "Development tools and IDEs"
+      packages:
+        - name: yaak-bin
+          desc: "API client (REST/GraphQL/gRPC)"
+        - name: visual-studio-code-bin
+          desc: "Code editor"
+
+    amd:
+      description: "AMD GPU specific packages"
+      condition: "lspci | grep -q 'VGA.*AMD'"
+      packages:
+        - name: lact-bin
+          desc: "AMDGPU controller application"
+          post:
+            - "sudo systemctl enable --now lactd.service"
+
+    dotnet:
+      description: ".NET development environment"
+      requires:
+        - aur-dev
+      packages:
+        - name: dotnet-host-bin
+          desc: ".NET runtime host"
+        - name: dotnet-runtime-bin
+          desc: ".NET runtime"
+        - name: dotnet-sdk-bin
+          desc: ".NET SDK"
+        - name: dotnet-targeting-pack-bin
+          desc: ".NET targeting pack"
+        - name: aspnet-runtime-bin
+          desc: "ASP.NET Core runtime"
+
+    docker:
+      description: "Docker rootless mode support"
+      requires:
+        - repo-docker
+      packages:
+        - name: docker-rootless-extras
+          desc: "Rootless Docker support files"
+          post:
+            - "sudo sh -c 'grep -v ^$(whoami): /etc/subuid > /etc/subuid.tmp; echo $(whoami):231072:65536 >> /etc/subuid.tmp; mv /etc/subuid.tmp /etc/subuid'"
+            - "sudo sh -c 'grep -v ^$(whoami): /etc/subgid > /etc/subgid.tmp; echo $(whoami):231072:65536 >> /etc/subgid.tmp; mv /etc/subgid.tmp /etc/subgid'"
+            - "systemctl --user enable --now docker"
+
+    keyremapper:
+      description: "Key remapping utility"
+      packages:
+        - name: keyremapper
+          desc: "Tool for remapping keyboard keys"
